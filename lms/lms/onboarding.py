@@ -37,7 +37,11 @@ def get_setup_state() -> dict:
 	from lms.lms.telemetry import DEMO_COURSE_TITLE
 
 	if not frappe.is_setup_complete():
-		from frappe.desk.page.setup_wizard.setup_wizard import get_setup_wizard_url
+		try:
+			from frappe.desk.page.setup_wizard.setup_wizard import get_setup_wizard_url
+		except ImportError:
+			# Older Frappe 16 releases only have the desk wizard.
+			return {"needs_setup": True, "setup_url": "/app/setup-wizard"}
 
 		return {"needs_setup": True, "setup_url": get_setup_wizard_url()}
 
@@ -54,11 +58,32 @@ def get_setup_state() -> dict:
 	}
 
 
+def _has_password(user: str) -> bool:
+	"""Frappe's has_password, for older Frappe 16 releases that do not have it."""
+	from frappe.utils.password import Auth
+
+	return bool(
+		frappe.qb.from_(Auth)
+		.select(Auth.name)
+		.where(
+			(Auth.doctype == "User")
+			& (Auth.name == user)
+			& (Auth.fieldname == "password")
+			& (Auth.encrypted == 0)
+		)
+		.limit(1)
+		.run()
+	)
+
+
 def needs_password_setup(user: str | None = None) -> bool:
 	"""A Frappe Cloud site owner arrives signed in but with no password, and the setup flow asks
 	for one first. Frappe's own check skips Frappe Cloud v2 and sites with email login links,
 	which is every trial site, so Learning asks wherever a password can be used to sign in."""
-	from frappe.utils.password import has_password
+	try:
+		from frappe.utils.password import has_password
+	except ImportError:
+		has_password = _has_password
 
 	user = user or frappe.session.user
 	if user in ("Administrator", "Guest") or has_password(user):

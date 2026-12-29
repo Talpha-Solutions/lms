@@ -1,4 +1,5 @@
 import hashlib
+import inspect
 from mimetypes import guess_type
 from pathlib import Path
 
@@ -14,6 +15,11 @@ from frappe.utils.file_manager import get_max_file_size
 # below max_file_size.
 UPLOAD_MAX_SIZE = 1024 * 1024 * 1024
 
+# Older Frappe 16 releases have no per-user rate limit, so uploads are limited by IP there.
+PER_USER_RATE_LIMIT = (
+	{"user_based": True} if "user_based" in inspect.signature(rate_limit).parameters else {}
+)
+
 
 def frappe_takes_upload_chunks() -> bool:
 	"""Frappe's upload_file keys its chunk buffer by user and checks the size per chunk from v17."""
@@ -22,7 +28,7 @@ def frappe_takes_upload_chunks() -> bool:
 
 @frappe.whitelist(methods=["POST"])
 # About 5 GB an hour in 25 MB chunks.
-@rate_limit(limit=200, seconds=60 * 60, user_based=True)
+@rate_limit(limit=200, seconds=60 * 60, **PER_USER_RATE_LIMIT)
 def upload_file():
 	"""Frappe's upload_file in chunks, for Frappe versions before 17. Takes the same
 	`doctype`, `docname`, `fieldname`, `folder` and `is_private`, and the chunk fields

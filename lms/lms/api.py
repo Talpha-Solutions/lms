@@ -71,7 +71,7 @@ from lms.lms.html_sanitizer import sanitize_rich_text
 from lms.lms.permissions import is_site_administrator
 from lms.lms.sidebar import LEGACY_VISIBILITY_FIELDS, ROW_FIELDS, get_sidebar_rows
 from lms.lms.telemetry import demo_batch
-from lms.lms.uploads import get_upload_content
+from lms.lms.uploads import PER_USER_RATE_LIMIT, get_upload_content
 from lms.lms.utils import (
 	LMS_ROLES,
 	_latest_exercise_submissions,
@@ -4725,7 +4725,7 @@ def export_course_as_file(course_name: str) -> str:
 
 @frappe.whitelist(methods=["POST"])
 # About 5 GB an hour in 25 MB chunks, so several 1 GB packages fit in one go.
-@rate_limit(limit=200, seconds=60 * 60, user_based=True)
+@rate_limit(limit=200, seconds=60 * 60, **PER_USER_RATE_LIMIT)
 def upload_zip():
 	"""Save a course archive or a SCORM package as a private File of the caller's.
 
