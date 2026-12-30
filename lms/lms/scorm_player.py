@@ -9,9 +9,10 @@ are kept per host, so a separate one has no session for a package to use."""
 import json
 import re
 from functools import cache
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import frappe
+from frappe.utils import escape_html
 from werkzeug.exceptions import NotFound
 
 PLAY_PREFIX = "/scorm-play/"
@@ -111,12 +112,21 @@ def _cache_key(token: str) -> str:
 	return f"lms:scorm-play:{token}"
 
 
-def inject_bridge(html: bytes, user: str, lesson: str | None, player_origin: str | None = None) -> bytes:
+def inject_bridge(
+	html: bytes,
+	user: str,
+	lesson: str | None,
+	player_origin: str | None = None,
+	base_path: str | None = None,
+) -> bytes:
 	"""Puts the SCORM API in the package's own window, before its scripts run, with
-	the learner's saved values; what it sets is posted to the player page."""
+	the learner's saved values; what it sets is posted to the player page. `base_path`
+	is the directory the page's relative links start from, when its URL does not say."""
 	config = {"origin": player_origin or _site_origin(), "values": _initial_values(user, lesson)}
 	payload = json.dumps(config).replace("<", "\\u003c").replace("\u2028", "\\u2028")
 	script = f"<script>{_bridge_source()}({payload});</script>".encode()
+	if base_path:
+		script = f'<base href="{escape_html(quote(base_path))}">'.encode() + script
 
 	for pattern in (_HEAD, _HTML, _DOCTYPE):
 		match = pattern.search(html)

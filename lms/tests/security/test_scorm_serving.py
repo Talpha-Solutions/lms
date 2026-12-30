@@ -4,6 +4,7 @@
 import os
 import shutil
 from unittest.mock import patch
+from urllib.parse import quote
 
 import frappe
 from werkzeug.exceptions import NotFound
@@ -103,6 +104,18 @@ class TestScormServing(BaseTestUtils):
 	def test_package_dir_serves_its_index(self):
 		response = self._render_as(self.learner.name, f"scorm/{self.course_a.name}/{self.dir_a}")
 		self.assertEqual(self._page(response), "<p>a-index</p>")
+
+	def test_an_index_served_for_its_directory_finds_its_files(self):
+		"""nginx redirects <package>/index.html to <package>; without a base, app.js
+		would be looked up beside the package and refused."""
+		package = f"scorm/{self.course_a.name}/{self.dir_a}"
+		body = self._body(self._render_as(self.learner.name, package))
+		base = f'<base href="/{quote(package)}/">'
+		self.assertIn(base, body)
+		self.assertLess(body.index(base), body.index("a-index"))
+
+		body = self._body(self._render_as(self.learner.name, f"{package}/index.html"))
+		self.assertNotIn("<base", body)
 
 	def test_package_extracted_under_the_docname_is_served(self):
 		response = self._render_as(

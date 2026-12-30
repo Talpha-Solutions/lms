@@ -77,6 +77,9 @@ class SCORMRenderer(BaseRenderer):
 					user,
 					authorised[(course, package)],
 					claims.player_origin if isolated else None,
+					# nginx redirects <dir>/index.html to <dir>, with no slash, so the page's
+					# relative links would start one directory too high.
+					f"/{self.path.strip('/')}/" if os.path.dirname(path_on_disk) == requested else None,
 				)
 				if claims:
 					response.headers.update(PLAY_HEADERS)
@@ -158,14 +161,14 @@ class SCORMRenderer(BaseRenderer):
 				return os.path.join(root, name)
 		return None
 
-	def _serve_file(self, path, user, lesson, player_origin=None):
+	def _serve_file(self, path, user, lesson, player_origin=None, base_path=None):
 		# The package is the course author's markup, so it never runs on the LMS
 		# origin: no session, no CSRF token, no reach into the LMS page.
 		mimetype = mimetypes.guess_type(path)[0] or "application/octet-stream"
 		if mimetype == "text/html":
 			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal - _find_file resolved the path inside the package directory
 			with open(path, "rb") as f:
-				response = Response(inject_bridge(f.read(), user, lesson, player_origin))
+				response = Response(inject_bridge(f.read(), user, lesson, player_origin, base_path))
 			response.headers.update(HTML_HEADERS)
 		else:
 			# conditional answers Range requests, which a browser needs to play and seek a video.
