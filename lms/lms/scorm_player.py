@@ -1,5 +1,10 @@
 """SCORM packages play in a sandbox: an opaque origin with no session, reaching the
-learner's progress only through a message bridge to the player page."""
+learner's progress only through a message bridge to the player page.
+
+Some packages read frames of their own, which an opaque origin refuses. `scorm_origin` in
+site_config.json (e.g. "https://scorm.example.com", a second address of the same site)
+gives packages a real origin there. Its host must not be one the LMS is used on: cookies
+are kept per host, so a separate one has no session for a package to use."""
 
 import json
 import re
@@ -7,6 +12,7 @@ from functools import cache
 from urllib.parse import urlsplit
 
 import frappe
+from werkzeug.exceptions import NotFound
 
 PLAY_PREFIX = "/scorm-play/"
 PLAY_TOKEN_TTL = 12 * 60 * 60
@@ -29,6 +35,8 @@ HTML_HEADERS = {**SANDBOX_HEADERS, "Cache-Control": "private, no-store"}
 # reads of its files are cross-origin. The token in the URL is what grants access and
 # no cookie is involved, so any origin may read what the token already opens.
 PLAY_HEADERS = {"Access-Control-Allow-Origin": "*"}
+# Only for a package served on scorm_origin, where there is no session to reach.
+ISOLATED_HEADERS = {"Content-Security-Policy": f"{SANDBOX} allow-same-origin"}
 
 _HEAD = re.compile(rb"<head\b[^>]*>", re.IGNORECASE)
 _HTML = re.compile(rb"<html\b[^>]*>", re.IGNORECASE)
@@ -45,12 +53,44 @@ def get_play_url(launch_file: str, lesson: str) -> str | None:
 		return None
 
 	token = frappe.generate_hash(length=32)
+	player_origin = _site_origin()
 	frappe.cache.set_value(
 		_cache_key(token),
-		{"user": frappe.session.user, "course": parts[0], "package": parts[1], "lesson": lesson},
+		{
+			"user": frappe.session.user,
+			"course": parts[0],
+			"package": parts[1],
+			"lesson": lesson,
+			"player_origin": player_origin,
+		},
 		expires_in_sec=PLAY_TOKEN_TTL,
 	)
-	return f"{PLAY_PREFIX}{token}/{'/'.join(parts)}"
+	scorm_origin = _scorm_origin()
+	# Ports share cookies, so only another host name keeps the session out of reach.
+	if urlsplit(scorm_origin).hostname == urlsplit(player_origin).hostname:
+		scorm_origin = ""
+	return f"{scorm_origin}{PLAY_PREFIX}{token}/{'/'.join(parts)}"
+
+
+def _scorm_origin() -> str:
+	"""The configured address for packages, or "" when there is none."""
+	url = urlsplit(str(frappe.conf.get("scorm_origin") or ""))
+	if url.scheme not in ("http", "https") or not url.hostname:
+		return ""
+	return f"{url.scheme}://{url.netloc}"
+
+
+def is_scorm_host() -> bool:
+	"""Whether this request came in on the address kept for packages."""
+	host = urlsplit(_scorm_origin()).hostname
+	return bool(host) and urlsplit(_site_origin()).hostname == host
+
+
+def serve_only_packages_on_scorm_host():
+	"""before_request: no login, API or page on the packages' address, so a session can
+	never exist on the origin they run with."""
+	if is_scorm_host() and not frappe.request.path.startswith(PLAY_PREFIX):
+		raise NotFound
 
 
 def read_play_token(token: str) -> frappe._dict | None:
@@ -64,10 +104,10 @@ def _cache_key(token: str) -> str:
 	return f"lms:scorm-play:{token}"
 
 
-def inject_bridge(html: bytes, user: str, lesson: str | None) -> bytes:
+def inject_bridge(html: bytes, user: str, lesson: str | None, player_origin: str | None = None) -> bytes:
 	"""Puts the SCORM API in the package's own window, before its scripts run, with
 	the learner's saved values; what it sets is posted to the player page."""
-	config = {"origin": _site_origin(), "values": _initial_values(user, lesson)}
+	config = {"origin": player_origin or _site_origin(), "values": _initial_values(user, lesson)}
 	payload = json.dumps(config).replace("<", "\\u003c").replace("\u2028", "\\u2028")
 	script = f"<script>{_bridge_source()}({payload});</script>".encode()
 

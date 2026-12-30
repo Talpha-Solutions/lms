@@ -6,14 +6,16 @@ from contextlib import contextmanager
 
 import frappe
 from frappe.website.page_renderers.base_renderer import BaseRenderer
+from werkzeug.utils import send_file
 from werkzeug.wrappers import Response
-from werkzeug.wsgi import wrap_file
 
 from lms.lms.scorm_player import (
 	HTML_HEADERS,
+	ISOLATED_HEADERS,
 	PLAY_HEADERS,
 	SANDBOX_HEADERS,
 	inject_bridge,
+	is_scorm_host,
 	read_play_token,
 )
 
@@ -69,9 +71,17 @@ class SCORMRenderer(BaseRenderer):
 
 			path_on_disk = self._find_file(os.path.join(scorm_root, course, package), requested)
 			if path_on_disk:
-				response = self._serve_file(path_on_disk, user, authorised[(course, package)])
+				isolated = bool(claims) and is_scorm_host()
+				response = self._serve_file(
+					path_on_disk,
+					user,
+					authorised[(course, package)],
+					claims.player_origin if isolated else None,
+				)
 				if claims:
 					response.headers.update(PLAY_HEADERS)
+				if isolated:
+					response.headers.update(ISOLATED_HEADERS)
 				return response
 
 		# A cached 404 would outlive the package upload that adds this file.
@@ -148,18 +158,18 @@ class SCORMRenderer(BaseRenderer):
 				return os.path.join(root, name)
 		return None
 
-	def _serve_file(self, path, user, lesson):
-		# The package is the course author's markup, so it runs with no origin of
-		# its own: no session, no CSRF token, no reach into the LMS page.
+	def _serve_file(self, path, user, lesson, player_origin=None):
+		# The package is the course author's markup, so it never runs on the LMS
+		# origin: no session, no CSRF token, no reach into the LMS page.
 		mimetype = mimetypes.guess_type(path)[0] or "application/octet-stream"
 		if mimetype == "text/html":
 			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal - _find_file resolved the path inside the package directory
 			with open(path, "rb") as f:
-				response = Response(inject_bridge(f.read(), user, lesson))
+				response = Response(inject_bridge(f.read(), user, lesson, player_origin))
 			response.headers.update(HTML_HEADERS)
 		else:
-			f = open(path, "rb")
-			response = Response(wrap_file(frappe.local.request.environ, f), direct_passthrough=True)
+			# conditional answers Range requests, which a browser needs to play and seek a video.
+			response = send_file(path, frappe.local.request.environ, mimetype=mimetype, conditional=True)
 			response.headers.update(SANDBOX_HEADERS)
 		response.mimetype = mimetype
 		return response

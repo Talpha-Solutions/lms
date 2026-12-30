@@ -385,6 +385,8 @@ add_to_apps_screen = [
 
 sqlite_search = ["lms.sqlite.LearningSearch"]
 auth_hooks = ["lms.auth.authenticate"]
+
+before_request = ["lms.lms.scorm_player.serve_only_packages_on_scorm_host"]
 require_type_annotated_api_methods = True
 
 # === Raven membership provider ===

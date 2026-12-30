@@ -16,7 +16,7 @@
 		<iframe
 			ref="frame"
 			:src="safeUrl(launchFile)"
-			:sandbox="PACKAGE_SANDBOX"
+			:sandbox="packageSandbox"
 			referrerpolicy="no-referrer"
 			:title="playback.data?.title || __('Lesson content')"
 			class="w-full h-[calc(100vh-3.00rem)]"
@@ -288,11 +288,26 @@ const enrollStudent = () => {
 	)
 }
 
-// The package runs with an opaque origin, so it cannot reach this page or the
+// The package never runs on this page's origin, so it cannot reach the page or the
 // session. The SCORM API lives in its own window (the server inlines it, with the
 // learner's saved values) and posts here what the package sets.
 const PACKAGE_SANDBOX =
 	'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-presentation'
+
+// A site with `scorm_origin` configured plays packages from another host, which has no
+// session, so a package may keep that origin: some read frames of their own. On the
+// LMS's own host it stays opaque; ports do not count, since they share cookies.
+const packageOrigin = computed(() => {
+	if (!launchFile.value) return 'null'
+	const url = new URL(launchFile.value, window.location.href)
+	return url.hostname === window.location.hostname ? 'null' : url.origin
+})
+
+const packageSandbox = computed(() =>
+	packageOrigin.value === 'null'
+		? PACKAGE_SANDBOX
+		: `${PACKAGE_SANDBOX} allow-same-origin`
+)
 
 const frame = ref(null)
 
@@ -309,7 +324,7 @@ const isFromPackage = (source) => {
 
 const onPackageMessage = (event) => {
 	const data = event.data
-	if (event.origin !== 'null' || data?.source !== 'lms-scorm') return
+	if (event.origin !== packageOrigin.value || data?.source !== 'lms-scorm') return
 	if (typeof data.key !== 'string' || typeof data.value !== 'string') return
 	if (!isFromPackage(event.source)) return
 	saveDataToLMS(data.key, data.value)

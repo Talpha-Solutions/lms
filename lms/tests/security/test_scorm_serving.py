@@ -6,11 +6,12 @@ import shutil
 from unittest.mock import patch
 
 import frappe
+from werkzeug.exceptions import NotFound
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
 from lms.lms.doctype.course_chapter.course_chapter import get_scorm_lesson
-from lms.lms.scorm_player import get_play_url, inject_bridge
+from lms.lms.scorm_player import get_play_url, inject_bridge, serve_only_packages_on_scorm_host
 from lms.lms.test_helpers import BaseTestUtils
 from lms.page_renderers import SCORMRenderer
 
@@ -21,6 +22,10 @@ class TestScormServing(BaseTestUtils):
 
 	def setUp(self):
 		super().setUp()
+		# A developer's site may have one configured; the tests that need it set their own.
+		conf = patch.dict(frappe.local.conf, {"scorm_origin": None})
+		conf.start()
+		self.addCleanup(conf.stop)
 		hash = frappe.generate_hash(length=6)
 		self.instructor = self._create_user(f"ss-i-{hash}@example.com", "Ina", "Instr", ["Course Creator"])
 		self.learner = self._create_user(f"ss-l-{hash}@example.com", "Lee", "Learner", [])
@@ -215,6 +220,70 @@ class TestScormServing(BaseTestUtils):
 		response = self._render_as(self.learner.name, f"scorm/{self.course_a.name}/{self.dir_a}/res/app.js")
 		self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
 		response.close()
+
+	def test_a_video_is_served_in_the_ranges_the_browser_asks_for(self):
+		"""A browser reads and seeks a video by byte range; one whose index sits at the
+		end cannot start without it."""
+		self._write(self.course_a.name, self.dir_a, "res/clip.mp4", "0123456789")
+		path = self._play_path(self.learner.name, self.chapter_a, self.dir_a)
+		clip = path.replace("/index.html", "/res/clip.mp4")
+
+		whole = self._render_as("Guest", clip)
+		self.assertEqual(whole.status_code, 200)
+		self.assertEqual(whole.headers.get("Content-Length"), "10")
+		self.assertEqual(self._body(whole), "0123456789")
+
+		environ = EnvironBuilder(path="/scorm", headers={"Range": "bytes=6-8"}).get_environ()
+		frappe.local.request = Request(environ)
+		part = self._render_as("Guest", clip)
+		self.assertEqual(part.status_code, 206)
+		self.assertEqual(part.headers.get("Content-Range"), "bytes 6-8/10")
+		self.assertEqual(self._body(part), "678")
+		self.assertIn("sandbox", part.headers.get("Content-Security-Policy"))
+
+	def _request_on(self, base_url, path="/scorm"):
+		headers = {"X-Forwarded-Proto": base_url.split(":")[0]}
+		environ = EnvironBuilder(path=path, base_url=base_url, headers=headers).get_environ()
+		frappe.local.request = Request(environ)
+
+	def test_a_package_keeps_its_origin_only_on_the_scorm_host(self):
+		lms, scorm = "https://learn.example.com", "https://scorm.example.com"
+		with patch.dict(frappe.local.conf, {"scorm_origin": scorm}):
+			self._request_on(lms)
+			url = self._play_path(self.learner.name, self.chapter_a, self.dir_a)
+			self.assertTrue(url.startswith(f"{scorm}/scorm-play/"), url)
+			path = url.removeprefix(f"{scorm}/")
+
+			self._request_on(scorm)
+			response = self._render_as("Guest", path)
+			policy = response.headers.get("Content-Security-Policy")
+			self.assertIn("allow-same-origin", policy)
+			self.assertNotIn("allow-top-navigation", policy)
+			# Progress goes to the page the learner has open, not to the package's host.
+			self.assertIn(f'"origin": "{lms}"', self._body(response))
+
+			self._request_on(lms)
+			response = self._render_as("Guest", path)
+			self.assertNotIn("allow-same-origin", response.headers.get("Content-Security-Policy"))
+			response.close()
+
+	def test_a_scorm_origin_on_the_lms_host_is_not_used(self):
+		"""Another port of the same host shares its cookies."""
+		with patch.dict(frappe.local.conf, {"scorm_origin": "https://learn.example.com:8443"}):
+			self._request_on("https://learn.example.com")
+			url = self._play_path(self.learner.name, self.chapter_a, self.dir_a)
+		self.assertTrue(url.startswith("scorm-play/"), url)
+
+	def test_the_scorm_host_serves_nothing_but_packages(self):
+		with patch.dict(frappe.local.conf, {"scorm_origin": "https://scorm.example.com"}):
+			for path in ("/login", "/api/method/login", "/lms", "/scorm/a/b/index.html"):
+				with self.subTest(path=path):
+					self._request_on("https://scorm.example.com", path)
+					self.assertRaises(NotFound, serve_only_packages_on_scorm_host)
+					self._request_on("https://learn.example.com", path)
+					serve_only_packages_on_scorm_host()
+			self._request_on("https://scorm.example.com", "/scorm-play/token/a/b/index.html")
+			serve_only_packages_on_scorm_host()
 
 	def test_a_play_token_reaches_no_other_package(self):
 		token_path = self._play_path(self.learner.name, self.chapter_a, self.dir_a)

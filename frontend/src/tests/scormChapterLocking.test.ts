@@ -307,6 +307,36 @@ describe('SCORMChapter.vue plays what the server says it may play', () => {
 		expect((window as any).API).toBeUndefined()
 	})
 
+	it('keeps the origin of a package served from its own host', async () => {
+		const { call } = (await import('frappe-ui')) as any
+		call.mockClear()
+		wrapper = await mountChapter()
+		await answerPlayback(
+			playbackAnswer({ launch_file: `https://scorm.example.com${LAUNCH_FILE}` })
+		)
+		expect(wrapper.find('iframe').attributes('sandbox')).toContain(
+			'allow-same-origin'
+		)
+
+		const passed = { key: 'cmi.core.lesson_status', value: 'passed' }
+		postFromPackage(passed)
+		expect(call).not.toHaveBeenCalled()
+		postFromPackage(passed, 'https://scorm.example.com')
+		expect(call).toHaveBeenCalledTimes(1)
+	})
+
+	it('stays opaque on another port of the LMS host, which shares its cookies', async () => {
+		wrapper = await mountChapter()
+		await answerPlayback(
+			playbackAnswer({
+				launch_file: `http://${window.location.hostname}:9999${LAUNCH_FILE}`,
+			})
+		)
+		expect(wrapper.find('iframe').attributes('sandbox')).not.toContain(
+			'allow-same-origin'
+		)
+	})
+
 	it('ignores progress messages that do not come from the package', async () => {
 		const { call } = (await import('frappe-ui')) as any
 		call.mockClear()
