@@ -11,9 +11,9 @@ from werkzeug.wrappers import Response
 
 from lms.lms.scorm_player import (
 	HTML_HEADERS,
-	ISOLATED_HEADERS,
 	PLAY_HEADERS,
 	SANDBOX_HEADERS,
+	get_isolated_headers,
 	inject_bridge,
 	is_scorm_host,
 	read_play_token,
@@ -81,7 +81,7 @@ class SCORMRenderer(BaseRenderer):
 				if claims:
 					response.headers.update(PLAY_HEADERS)
 				if isolated:
-					response.headers.update(ISOLATED_HEADERS)
+					response.headers.update(get_isolated_headers(claims.player_origin))
 				return response
 
 		# A cached 404 would outlive the package upload that adds this file.

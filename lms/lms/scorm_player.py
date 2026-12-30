@@ -35,8 +35,6 @@ HTML_HEADERS = {**SANDBOX_HEADERS, "Cache-Control": "private, no-store"}
 # reads of its files are cross-origin. The token in the URL is what grants access and
 # no cookie is involved, so any origin may read what the token already opens.
 PLAY_HEADERS = {"Access-Control-Allow-Origin": "*"}
-# Only for a package served on scorm_origin, where there is no session to reach.
-ISOLATED_HEADERS = {"Content-Security-Policy": f"{SANDBOX} allow-same-origin"}
 
 _HEAD = re.compile(rb"<head\b[^>]*>", re.IGNORECASE)
 _HTML = re.compile(rb"<html\b[^>]*>", re.IGNORECASE)
@@ -70,6 +68,15 @@ def get_play_url(launch_file: str, lesson: str) -> str | None:
 	if urlsplit(scorm_origin).hostname == urlsplit(player_origin).hostname:
 		scorm_origin = ""
 	return f"{scorm_origin}{PLAY_PREFIX}{token}/{'/'.join(parts)}"
+
+
+def get_isolated_headers(player_origin: str) -> dict:
+	"""Only for a package served on scorm_origin, where there is no session to reach.
+
+	frame-ancestors lets the player page embed it from another host: hosts such as Frappe
+	Cloud send X-Frame-Options: SAMEORIGIN, which a browser ignores when this is present."""
+	policy = f"{SANDBOX} allow-same-origin; frame-ancestors 'self' {player_origin}"
+	return {"Content-Security-Policy": policy}
 
 
 def _scorm_origin() -> str:

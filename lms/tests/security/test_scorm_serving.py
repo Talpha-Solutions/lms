@@ -259,6 +259,8 @@ class TestScormServing(BaseTestUtils):
 			policy = response.headers.get("Content-Security-Policy")
 			self.assertIn("allow-same-origin", policy)
 			self.assertNotIn("allow-top-navigation", policy)
+			# Without it, a host that sends X-Frame-Options: SAMEORIGIN blocks the player.
+			self.assertTrue(policy.endswith(f"; frame-ancestors 'self' {lms}"), policy)
 			# Progress goes to the page the learner has open, not to the package's host.
 			self.assertIn(f'"origin": "{lms}"', self._body(response))
 
